@@ -1,0 +1,48 @@
+domain: demo
+description: >
+  Fabric Copilot Demo data platform. Sample data flowing through
+  a medallion architecture (Bronze → Silver → Gold) demonstrating
+  AI-powered development workflows with GitHub Copilot.
+
+sources:
+  - name: sample_events
+    type: csv
+    location: Files/landing/events/
+    refresh: daily
+    schema:
+      - {name: event_id, type: string, description: "Unique event identifier"}
+      - {name: timestamp, type: datetime, description: "Event timestamp (UTC)"}
+      - {name: event_type, type: string, description: "Login, Click, Purchase, etc."}
+      - {name: user_id, type: string, description: "User identifier"}
+      - {name: properties, type: json, description: "Event-specific payload"}
+      - {name: duration_ms, type: double, description: "Event duration in milliseconds"}
+
+layers:
+  bronze:
+    lakehouse: demo_bronze
+    tables:
+      - name: events_raw
+        source: sample_events
+        partition_by: ingestion_date
+        metadata_columns: [ingestion_timestamp, source_file, batch_id]
+
+  silver:
+    lakehouse: demo_silver
+    tables:
+      - name: events_clean
+        source: bronze.events_raw
+        quality_rules:
+          - deduplicate_on: event_id
+          - filter: "duration_ms >= 0"
+          - require_not_null: [event_id, timestamp, event_type]
+
+  gold:
+    lakehouse: demo_gold
+    tables:
+      - name: daily_event_summary
+        source: silver.events_clean
+        aggregations:
+          - total_events: "COUNT(*)"
+          - unique_users: "COUNT(DISTINCT user_id)"
+          - avg_duration_ms: "AVG(duration_ms)"
+        group_by: [event_date, event_type]
